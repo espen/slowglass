@@ -62,6 +62,14 @@ private:
     std::atomic<bool> quick_sleep_{false};
     std::atomic<bool> data_started_{false};
     int quick_sleep_idle_s_ = 0;
+    // Timer wake: WiFi stopped once fetches finish, so the panel refresh runs
+    // with the radio off. User input turns it back on.
+    std::atomic<bool> wifi_off_for_refresh_{false};
+    int wifi_idle_s_ = 0;
+    // Last seen power source, so unplugging USB re-arms the battery duty cycle.
+    // -1 until the main loop's first check.
+    int last_on_battery_ = -1;
+    int power_check_countdown_s_ = 0;
 
     void ArmSyncSleepTimer();
     void EnterScheduledSleep();
@@ -70,6 +78,7 @@ private:
     void NoteButtonActivity();
     void CancelQuickSleep();
     void PumpQuickSleep();
+    void PumpPowerSource();
     void EnterWifiConfigMode();
 };
 

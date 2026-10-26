@@ -190,6 +190,17 @@ public:
         return ok;
     }
 
+    int GetBatteryMillivolts() override {
+        uint16_t voltage_mv = 0;
+        uint8_t percent = 0;
+        return ReadBatteryStatus(voltage_mv, percent) ? voltage_mv : -1;
+    }
+
+    bool IsDischarging() override {
+        charge_status_.Tick(GetNowMs());
+        return !charge_status_.Get().power_present;
+    }
+
     void SetPowerSaveLevel(PowerSaveLevel level) override {
         switch (level) {
             case PowerSaveLevel::LOW_POWER:

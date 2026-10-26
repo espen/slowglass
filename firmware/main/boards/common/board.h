@@ -81,6 +81,16 @@ public:
     virtual void SetNetworkEventCallback(NetworkEventCallback callback) { (void)callback; }
     virtual const char* GetNetworkStateIcon() = 0;
     virtual bool GetBatteryLevel(int &level, bool& charging, bool& discharging);
+    // Battery voltage in mV, or -1 when the board can't measure it.
+    virtual int GetBatteryMillivolts() { return -1; }
+    // Power source only, without sampling the battery voltage.
+    virtual bool IsDischarging() {
+        int level = 0;
+        bool charging = false;
+        bool discharging = false;
+        GetBatteryLevel(level, charging, discharging);
+        return discharging;
+    }
     virtual std::string GetSystemInfoJson();
     virtual void SetPowerSaveLevel(PowerSaveLevel level) = 0;
     virtual std::string GetBoardJson() = 0;

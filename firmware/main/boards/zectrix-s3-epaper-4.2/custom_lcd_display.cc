@@ -693,6 +693,12 @@ void CustomLcdDisplay::spi_gpio_init() {
     gpio_conf.pin_bit_mask = (0x1ULL << busy);
     ESP_ERROR_CHECK_WITHOUT_ABORT(gpio_config(&gpio_conf));
 
+    // Auto light sleep (battery) would otherwise isolate these pins and
+    // float RST/CS/DC mid-refresh.
+    for (int pin : {rst, cs, dc, busy}) {
+        gpio_sleep_sel_dis(static_cast<gpio_num_t>(pin));
+    }
+
     set_rst_1();
 }
 

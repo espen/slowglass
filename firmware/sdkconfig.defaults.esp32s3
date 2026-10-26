@@ -36,3 +36,7 @@ CONFIG_LV_USE_SNAPSHOT=y
 # Bluetooth BLE
 CONFIG_BT_ENABLED=y
 CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y
+
+# Power management: battery wakes scale the CPU and light-sleep while idle
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y

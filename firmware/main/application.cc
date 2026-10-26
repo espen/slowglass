@@ -3,6 +3,7 @@
 #include "boards/zectrix-s3-epaper-4.2/custom_lcd_display.h"
 #include "boards/zectrix-s3-epaper-4.2/config.h"
 #include "board.h"
+#include "common/battery_stats.h"
 #include "common/data_source.h"
 #include "common/photo_storage.h"
 #include <algorithm>
@@ -17,6 +18,7 @@
 #include <esp_mac.h>
 #include <esp_log.h>
 #include <esp_sleep.h>
+#include <esp_pm.h>
 #include <esp_sntp.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
@@ -40,6 +42,12 @@ constexpr int kBatteryTimerWakeFailsafeMinutes = 1;
 // just-finished fetch has registered as a pending refresh.
 constexpr int kQuickSleepIdleSeconds = 3;
 constexpr int64_t kBatterySleepIntervalMinutes = 60;
+// How often the main loop checks for USB being plugged in or pulled.
+constexpr int kPowerSourceCheckSeconds = 60;
+// Longest a timer wake keeps WiFi up for SNTP once its fetches are done.
+constexpr int kWifiOffSntpWaitSeconds = 10;
+
+std::atomic<bool> s_sntp_synced{false};
 constexpr int kSettingsSlideshowIndex = 3;
 constexpr int kSettingsWifiIndex = 5;
 constexpr int kSettingsHttpServerIndex = 6;
@@ -113,11 +121,58 @@ void StartSntpClockSyncOnce() {
         char time_buf[32] = {};
         strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M:%S", &local_tm);
         ESP_LOGI(kTag, "SNTP time synchronized: %s", time_buf);
+        s_sntp_synced.store(true, std::memory_order_release);
         Application::GetInstance().UpdateStatusBarForUi();
     });
     esp_sntp_init();
     s_started = true;
     ESP_LOGI(kTag, "SNTP started: tz=UTC servers=pool.ntp.org,time.cloudflare.com,time.google.com");
+}
+
+// Battery: scale the CPU down and light-sleep while idle (mostly the ~20 s
+// e-paper busy wait). USB keeps full speed and no light sleep so the USB
+// console stays up.
+void ApplyPowerManagement(bool on_battery) {
+#if CONFIG_PM_ENABLE
+    esp_pm_config_t pm = {};
+    pm.max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
+    pm.min_freq_mhz = on_battery ? 40 : CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
+    pm.light_sleep_enable = on_battery;
+    const esp_err_t err = esp_pm_configure(&pm);
+    ESP_LOGI(kTag, "Power management for %s: %d-%d MHz, light sleep %s (%s)",
+             on_battery ? "battery" : "USB", pm.min_freq_mhz, pm.max_freq_mhz,
+             on_battery ? "on" : "off", esp_err_to_name(err));
+#else
+    (void)on_battery;
+#endif
+}
+
+void ReadBattery(int& pct, int& mv) {
+    auto& board = Board::GetInstance();
+    bool charging = false;
+    bool discharging = false;
+    pct = -1;
+    board.GetBatteryLevel(pct, charging, discharging);
+    mv = board.GetBatteryMillivolts();
+}
+
+// Start (or continue) the battery-run log shown on /device, or close it on USB.
+void RecordPowerSource(bool on_battery) {
+    if (on_battery) {
+        int pct = 0;
+        int mv = 0;
+        ReadBattery(pct, mv);
+        battery_stats::OnBatteryPower(pct, mv);
+    } else {
+        battery_stats::OnUsbPower();
+    }
+}
+
+void RecordBatterySleep() {
+    int pct = 0;
+    int mv = 0;
+    ReadBattery(pct, mv);
+    battery_stats::OnSleep(pct, mv);
 }
 
 bool IsLocalHttpServiceRunning(const ui::RawDrawUiManager* manager) {
@@ -333,7 +388,13 @@ void Application::Initialize() {
     // Failsafe on battery: arm the sleep timer at boot so a wake with broken
     // WiFi still goes back to sleep instead of draining the battery. A later
     // WiFi connect re-arms the window from that moment.
-    if (IsOnBatteryPower()) {
+    const bool on_battery = IsOnBatteryPower();
+    ApplyPowerManagement(on_battery);
+    RecordPowerSource(on_battery);
+    if (on_battery) {
+        if (esp_reset_reason() == ESP_RST_DEEPSLEEP) {
+            battery_stats::OnWake(timer_wake);
+        }
         quick_sleep_.store(timer_wake, std::memory_order_release);
         ArmSyncSleepTimer();
     }
@@ -383,6 +444,11 @@ void Application::Initialize() {
             case NetworkEvent::Disconnected:
                 ESP_LOGI(kTag, "WiFi disconnected");
                 wifi_connected_.store(false, std::memory_order_release);
+                // Turned off on purpose for the panel refresh: a status bar
+                // update here would queue a second ~20 s refresh.
+                if (wifi_off_for_refresh_.load(std::memory_order_acquire)) {
+                    break;
+                }
                 if (rawdraw_ui_manager_ && rawdraw_ui_manager_->IsLanHttpServerRunning()) {
                     rawdraw_ui_manager_->StopLanHttpServer();
                 }
@@ -520,6 +586,9 @@ void Application::NoteButtonActivity() {
 void Application::CancelQuickSleep() {
     if (quick_sleep_.exchange(false, std::memory_order_acq_rel)) {
         ESP_LOGI(kTag, "User input on timer wake: keeping the full awake window");
+        if (wifi_off_for_refresh_.exchange(false, std::memory_order_acq_rel)) {
+            WifiManager::GetInstance().StartStation();
+        }
         ArmSyncSleepTimer();
     }
 }
@@ -533,7 +602,20 @@ void Application::PumpQuickSleep() {
         quick_sleep_.store(false, std::memory_order_release);
         return;
     }
-    const bool busy = data_sources_busy() ||
+    // Fetches done (and SNTP, briefly): drop WiFi before the panel refresh
+    // instead of holding the radio up for its ~20 s.
+    const bool fetching = data_sources_busy();
+    if (!wifi_off_for_refresh_.load(std::memory_order_acquire)) {
+        wifi_idle_s_ = fetching ? 0 : wifi_idle_s_ + 1;
+        if (wifi_idle_s_ >= kQuickSleepIdleSeconds &&
+            (s_sntp_synced.load(std::memory_order_acquire) ||
+             wifi_idle_s_ >= kWifiOffSntpWaitSeconds)) {
+            ESP_LOGI(kTag, "Timer wake fetches done; WiFi off for the panel refresh");
+            wifi_off_for_refresh_.store(true, std::memory_order_release);
+            WifiManager::GetInstance().StopStation();
+        }
+    }
+    const bool busy = fetching ||
                       (rawdraw_ui_manager_ && rawdraw_ui_manager_->IsDisplayRefreshPending());
     quick_sleep_idle_s_ = busy ? 0 : quick_sleep_idle_s_ + 1;
     if (quick_sleep_idle_s_ >= kQuickSleepIdleSeconds) {
@@ -541,6 +623,30 @@ void Application::PumpQuickSleep() {
                  esp_timer_get_time() / 1000);
         EnterScheduledSleep();
     }
+}
+
+// On USB the sleep timer stays disarmed (LAN server, slideshow), so without
+// this an unplugged device would stay awake with WiFi up until the battery dies.
+void Application::PumpPowerSource() {
+    if (power_check_countdown_s_-- > 0) {
+        return;
+    }
+    power_check_countdown_s_ = kPowerSourceCheckSeconds - 1;
+    const int on_battery = IsOnBatteryPower() ? 1 : 0;
+    const int previous = last_on_battery_;
+    last_on_battery_ = on_battery;
+    if (previous < 0 || previous == on_battery) {
+        return;
+    }
+    ESP_LOGI(kTag, "Power source changed: now on %s", on_battery ? "battery" : "USB");
+    ApplyPowerManagement(on_battery);
+    RecordPowerSource(on_battery);
+    if (on_battery && rawdraw_ui_manager_ && rawdraw_ui_manager_->IsLanHttpServerRunning()) {
+        rawdraw_ui_manager_->StopLanHttpServer();
+        UpdateStatusBarForUi();
+    }
+    quick_sleep_.store(false, std::memory_order_release);
+    ArmSyncSleepTimer();
 }
 
 void Application::EnterWifiConfigMode() {
@@ -560,11 +666,7 @@ void Application::EnterWifiConfigMode() {
 }
 
 bool Application::IsOnBatteryPower() {
-    int level = 0;
-    bool charging = false;
-    bool discharging = false;
-    Board::GetInstance().GetBatteryLevel(level, charging, discharging);
-    return discharging;
+    return Board::GetInstance().IsDischarging();
 }
 
 void Application::ArmSyncSleepTimer() {
@@ -659,6 +761,7 @@ void Application::EnterScheduledSleep() {
         esp_sleep_enable_timer_wakeup(wake_minutes * 60LL * 1000 * 1000);
         ESP_LOGI(kTag, "Entering deep sleep; timer wake in %d min, BOOT wakes sooner",
                  wake_minutes);
+        RecordBatterySleep();
     } else {
         ESP_LOGI(kTag, "Entering deep sleep after sync interval; BOOT wakes device");
     }
@@ -682,6 +785,9 @@ void Application::EnterManualSleep() {
     esp_wifi_disconnect();
     esp_wifi_stop();
     UpdateStatusBarForUi();
+    if (IsOnBatteryPower()) {
+        RecordBatterySleep();
+    }
     vTaskDelay(pdMS_TO_TICKS(300));
     Board::GetInstance().PrepareForDeepSleep();
     esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(BOOT_BUTTON_GPIO), 0);
@@ -693,6 +799,7 @@ void Application::Run() {
         if (rawdraw_ui_manager_) {
             rawdraw_ui_manager_->PumpClockRefresh();
         }
+        PumpPowerSource();
         PumpQuickSleep();
         vTaskDelay(pdMS_TO_TICKS(1000));
     }

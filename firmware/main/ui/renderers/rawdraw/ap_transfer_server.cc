@@ -4,7 +4,9 @@
  */
 
 #include "ap_transfer_server.h"
+#include "board.h"
 #include "boards/zectrix-s3-epaper-4.2/config.h"
+#include "common/battery_stats.h"
 #include "common/data_source.h"
 #include "common/httpd_helpers.h"
 #include "common/photo_storage.h"
@@ -21,6 +23,8 @@
 #include <esp_timer.h>
 #include <esp_err.h>
 #include <esp_sleep.h>
+#include <esp_system.h>
+#include <esp_app_desc.h>
 #include <lwip/ip_addr.h>
 #include <cJSON.h>
 
@@ -44,7 +48,7 @@ constexpr const char* kApPassword = "12345678";
 constexpr const char* kApIp = "192.168.4.1";
 constexpr const char* kGalleryNamespace = "gallery";
 // Number of httpd_register_uri_handler calls in StartHttpServer below.
-constexpr size_t kCoreUriHandlerCount = 13;
+constexpr size_t kCoreUriHandlerCount = 15;
 constexpr const char* kSlideshowIntervalKey = "slide_min";
 
 // Screen dimensions
@@ -52,6 +56,63 @@ constexpr int kScreenWidth = 400;
 constexpr int kScreenHeight = 300;
 constexpr size_t kImage1bppSize = kScreenWidth * kScreenHeight / 8;
 constexpr size_t kImage2bppSize = kScreenWidth * kScreenHeight * 2 / 8;
+
+// Device status and battery-run log, served at /device. Pure client of
+// /api/device. The battery run is recorded while unplugged and read back here
+// once on USB, since the web server only runs on USB.
+const char kDeviceHtml[] = R"HTML(
+<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Device Status</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#ece8dc;color:#171717;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px}.app{max-width:440px;margin:0 auto;padding:12px}.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.brand{font-weight:800;font-size:18px}.btn{border:2px solid #111;background:#fff;color:#111;border-radius:5px;padding:6px 10px;font-weight:800;font-size:13px;box-shadow:2px 2px 0 #111;text-decoration:none}.panel{background:#fff;border:2px solid #111;border-radius:6px;box-shadow:3px 3px 0 #111;margin-bottom:12px;padding:12px}h2{font-size:15px;margin:0 0 8px}table{width:100%;border-collapse:collapse}td{padding:4px 0;vertical-align:top}td:first-child{color:#555;width:45%}td:last-child{font-weight:700;font-variant-numeric:tabular-nums}.hint{color:#555;font-size:12px;margin-top:8px;line-height:1.45}.err{color:#c81e1e;font-weight:700}
+</style></head><body><main class="app">
+<div class="top"><div class="brand">Device Status</div><a class="btn" href="/">Back</a></div>
+<div class="panel"><h2>Now</h2><table id="now"><tr><td>Loading...</td></tr></table>
+<div class="hint">On USB the battery reads high while charging.</div></div>
+<div class="panel"><h2>Battery run</h2><table id="run"><tr><td>Loading...</td></tr></table>
+<div class="hint">Recorded while unplugged: starts when USB is pulled, ends when it is plugged back in.</div></div>
+<script>
+function rows(id,list){var t=document.getElementById(id);t.innerHTML='';list.forEach(function(r){
+var tr=document.createElement('tr'),a=document.createElement('td'),b=document.createElement('td');
+a.textContent=r[0];b.textContent=r[1];tr.appendChild(a);tr.appendChild(b);t.appendChild(tr)})}
+function dur(s){s=Math.max(0,Math.round(s));var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
+return d?d+'d '+h+'h':h?h+'h '+m+'m':m+'m '+(s%60)+'s'}
+function when(e){return e?new Date(e*1000).toLocaleString():'unknown'}
+function bat(p,mv){return (p>=0?p+'%':'?')+(mv>0?' \u00b7 '+(mv/1000).toFixed(2)+' V':'')}
+fetch('/api/device').then(function(r){return r.json()}).then(function(j){
+rows('now',[['Power',j.power==='battery'?'Battery':'USB ('+j.charge+')'],['Battery',bat(j.battery_pct,j.battery_mv)],
+['Uptime',dur(j.uptime_s)],['Last reset',j.reset_reason],['WiFi signal',j.rssi?j.rssi+' dBm':'-'],
+['Free memory',Math.round(j.heap_free/1024)+' KB'],['Device time',when(j.time)],['Firmware',j.firmware]]);
+var r=j.run;if(!r.start&&!r.last&&!r.wakes_timer&&!r.wakes_button&&!r.active){rows('run',[['Status','No battery run recorded yet']]);return}
+var span=(r.start&&r.last)?r.last-r.start:0,drop=r.start_pct-r.last_pct,wakes=r.wakes_timer+r.wakes_button,list=[
+['Status',r.active?'In progress':'Ended'],['Unplugged',when(r.start)],['Plugged in',r.active?'-':when(r.end)],
+['Last reading',when(r.last)],['Duration',span?dur(span):'unknown'],
+['Battery',bat(r.start_pct,r.start_mv)+' \u2192 '+bat(r.last_pct,r.last_mv)]];
+if(span>3600&&drop>0){var perDay=drop/(span/86400);list.push(['Drain',perDay.toFixed(1)+'% per day']);
+list.push(['Full charge lasts','~'+Math.round(100/perDay)+' days'])}
+list.push(['Wakes',r.wakes_timer+' timer, '+r.wakes_button+' button']);
+if(span)list.push(['Wakes per hour',(wakes/(span/3600)).toFixed(1)]);
+list.push(['Time awake',dur(r.awake_s)+(span?' ('+(100*r.awake_s/span).toFixed(1)+'%)':'')]);
+if(wakes)list.push(['Average wake',Math.round(r.awake_s/wakes)+' s']);
+rows('run',list)}).catch(function(){document.getElementById('now').innerHTML='<tr><td class="err">Device unreachable</td></tr>'})
+</script></main></body></html>
+)HTML";
+
+const char* ResetReasonName(esp_reset_reason_t reason) {
+    switch (reason) {
+        case ESP_RST_POWERON: return "power on";
+        case ESP_RST_EXT: return "external";
+        case ESP_RST_SW: return "software";
+        case ESP_RST_PANIC: return "crash";
+        case ESP_RST_INT_WDT:
+        case ESP_RST_TASK_WDT:
+        case ESP_RST_WDT: return "watchdog";
+        case ESP_RST_DEEPSLEEP: return "deep sleep wake";
+        case ESP_RST_BROWNOUT: return "brownout";
+        case ESP_RST_USB: return "USB";
+        default: return "other";
+    }
+}
 
 // Embedded HTML. Kept self-contained because the ESP-IDF HTTP server serves
 // this page from flash while the device is in AP mode.
@@ -61,7 +122,7 @@ const char kUploadHtml[] = R"HTML(
 <style>
 *{box-sizing:border-box}body{margin:0;background:#ece8dc;color:#171717;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:12px}.app{max-width:520px;margin:0 auto;padding:10px}.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}.brand{font-weight:800;font-size:16px}.pill{border:1px solid #111;background:#ffd900;border-radius:3px;padding:3px 6px;font-size:11px}.panel{background:#fff;border:2px solid #111;border-radius:6px;box-shadow:3px 3px 0 #111;margin-bottom:10px;padding:9px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.muted{color:#555}.btn{border:2px solid #111;background:#ff3b30;color:#fff;border-radius:5px;padding:8px 10px;font-weight:800;font-size:12px;box-shadow:2px 2px 0 #111}.btn.secondary{background:#fff;color:#111}.btn.yellow{background:#ffd900;color:#111}.btn.danger{background:#111;color:#fff}.btn.icon{width:32px;height:32px;border-radius:50%;padding:0;font-size:18px;line-height:1}.btn:disabled{opacity:.45}.file{position:absolute;left:-9999px}.radio{display:inline-flex;gap:5px;align-items:center;border:1px solid #111;border-radius:4px;padding:5px 7px;background:#fafafa}.radio input{margin:0}.preview{width:100%;aspect-ratio:4/3;border:2px solid #111;background:#fff;image-rendering:pixelated;margin-top:8px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.card{border:2px solid #111;border-radius:5px;background:#fff;overflow:hidden;position:relative}.thumb{width:100%;aspect-ratio:4/3;background:#f8f8f8;display:block;image-rendering:pixelated}.meta{padding:6px}.title{font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.body{font-size:11px;color:#444;line-height:1.35;height:30px;overflow:hidden}.check{position:absolute;top:5px;left:5px;width:20px;height:20px}.tag{position:absolute;top:5px;right:5px;background:#ffd900;border:1px solid #111;border-radius:3px;padding:2px 4px;font-size:10px}.bar{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:8px 0}.status{min-height:18px;color:#333}.note{border:2px solid #111;background:#fffbe6;border-radius:6px;padding:9px;margin-bottom:10px;box-shadow:3px 3px 0 #111}.note ul{margin:6px 0 0 18px;padding:0;line-height:1.55}.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:12px}.modal.open{display:flex}.dialog{max-width:520px;width:100%;background:#fff;border:2px solid #111;border-radius:7px;box-shadow:4px 4px 0 #111;position:relative;padding:10px}.close{position:absolute;right:8px;top:8px;border:2px solid #111;background:#fff;border-radius:50%;width:28px;height:28px;font-weight:900}.big{width:100%;aspect-ratio:4/3;border:2px solid #111;image-rendering:pixelated}.empty{padding:18px;text-align:center;border:1px dashed #999;background:#fafafa}.split{display:grid;grid-template-columns:1fr;gap:8px}@media(min-width:460px){.split{grid-template-columns:190px 1fr}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style></head><body><main class="app">
-<div class="top"><div><div class="brand">InkScreen Transfer</div><div class="muted" id="endpoint">Loading address...</div></div><div class="row"><button class="btn secondary" id="settingsBtn">Settings</button><button class="btn secondary icon" id="helpBtn">!</button><div class="pill">400x300</div></div></div>
+<div class="top"><div><div class="brand">InkScreen Transfer</div><div class="muted" id="endpoint">Loading address...</div></div><div class="row"><a class="btn secondary" href="/device" style="text-decoration:none">Device</a><button class="btn secondary" id="settingsBtn">Settings</button><button class="btn secondary icon" id="helpBtn">!</button><div class="pill">400x300</div></div></div>
 <section class="note" id="helpPanel" style="display:none"><b>How it works</b><ul><li>Upload 1 BP black/white or 2 BP four-color images; saved photos appear in the device gallery.</li><li>Slideshow off: the full-screen photo stays fixed. On: the device cycles photos at the chosen interval.</li><li>When the LAN service is on, the device's local IP shows at the top; manage photos from any device on your network.</li><li>Stop service only stops this web page; Stop &amp; sleep also turns off WiFi and enters deep sleep — press BOOT to wake.</li><li>Max battery: pick a photo, turn slideshow off, then Stop &amp; sleep — the e-paper keeps the last image.</li></ul></section>
 <section class="panel split"><div><div class="title">Send Image</div><p class="muted">Choose an image, preview the conversion, then send it to the device.</p><div class="row"><label class="radio"><input name="fmt" type="radio" value="1bpp" checked>1 BP B/W</label><label class="radio"><input name="fmt" type="radio" value="bwry2bpp">2 BP 4-color</label></div><div class="row" style="margin-top:8px"><button class="btn yellow" id="pick">Choose image</button><button class="btn" id="send" disabled>Send</button></div><input class="file" id="file" type="file" accept="image/*"><div class="status" id="status">No image selected</div></div><div><canvas class="preview" id="preview" width="400" height="300"></canvas></div></section>
 <section class="panel" id="settingsPanel" style="display:none"><div class="bar"><b>Slideshow interval</b><span class="muted" id="settingsState"></span></div><div class="row"><label class="radio"><input name="slide" type="radio" value="0">Off</label><label class="radio"><input name="slide" type="radio" value="5">5min</label><label class="radio"><input name="slide" type="radio" value="10">10min</label><label class="radio"><input name="slide" type="radio" value="30">30min</label><button class="btn yellow" id="saveSettings">Save</button><button class="btn secondary" id="stopService">Stop service</button><button class="btn danger" id="sleepNow">Stop & sleep</button></div></section>
@@ -538,6 +599,22 @@ bool ApTransferServer::StartHttpServer() {
     };
     if (httpd_register_uri_handler(server_, &photo_show_uri) != ESP_OK) return false;
 
+    httpd_uri_t device_page_uri = {
+        .uri = "/device",
+        .method = HTTP_GET,
+        .handler = DevicePageHandler,
+        .user_ctx = this
+    };
+    if (httpd_register_uri_handler(server_, &device_page_uri) != ESP_OK) return false;
+
+    httpd_uri_t device_api_uri = {
+        .uri = "/api/device",
+        .method = HTTP_GET,
+        .handler = DeviceStatusHandler,
+        .user_ctx = this
+    };
+    if (httpd_register_uri_handler(server_, &device_api_uri) != ESP_OK) return false;
+
     if (!widgets::RegisterHttpHandlers(server_)) {
         ESP_LOGE(kTag, "Widget HTTP handler registration failed");
         return false;
@@ -669,6 +746,51 @@ esp_err_t ApTransferServer::StatusHandler(httpd_req_t* req) {
              "{\"status\":\"ready\",\"mode\":\"%s\",\"ip\":\"%s\",\"url\":\"http://%s/\"}",
              mode, ip, ip);
     SendJson(req, response);
+    return ESP_OK;
+}
+
+esp_err_t ApTransferServer::DevicePageHandler(httpd_req_t* req) {
+    httpd_resp_set_type(req, "text/html");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "Connection", "close");
+    esp_err_t ret = httpd_resp_send(req, kDeviceHtml, strlen(kDeviceHtml));
+    CloseCurrentSession(req);
+    return ret;
+}
+
+// GET /api/device — live power/system readings plus the battery-run log.
+esp_err_t ApTransferServer::DeviceStatusHandler(httpd_req_t* req) {
+    auto& board = Board::GetInstance();
+    int pct = -1;
+    bool charging = false;
+    bool discharging = false;
+    board.GetBatteryLevel(pct, charging, discharging);
+    const int mv = board.GetBatteryMillivolts();
+
+    int rssi = 0;
+    wifi_ap_record_t ap = {};
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+        rssi = ap.rssi;
+    }
+    const time_t now = time(nullptr);
+
+    std::string json = "{\"power\":\"";
+    json += discharging ? "battery" : "usb";
+    json += "\",\"charge\":\"";
+    json += discharging ? "discharging" : (charging ? "charging" : "full");
+    json += "\",\"battery_pct\":" + std::to_string(pct);
+    json += ",\"battery_mv\":" + std::to_string(mv);
+    json += ",\"uptime_s\":" + std::to_string(esp_timer_get_time() / 1000000);
+    json += ",\"reset_reason\":\"";
+    json += ResetReasonName(esp_reset_reason());
+    json += "\",\"rssi\":" + std::to_string(rssi);
+    json += ",\"heap_free\":" + std::to_string(esp_get_free_heap_size());
+    json += ",\"time\":" + std::to_string(now >= 1700000000 ? static_cast<long long>(now) : 0LL);
+    json += ",\"firmware\":\"";
+    json += esp_app_get_description()->version;
+    json += "\",\"run\":" + battery_stats::RunJson();
+    json += ",\"success\":true}";
+    SendJson(req, json.c_str());
     return ESP_OK;
 }
 

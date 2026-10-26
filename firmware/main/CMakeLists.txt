@@ -51,6 +51,7 @@ set(SOURCES
     "rawdraw/components/modal.cc"
     "rawdraw/components/voice_wakeup.cc"
     "rawdraw/components/calendar.cc"
+    "common/battery_stats.cc"
     "common/data_source.cc"
     "common/httpd_helpers.cc"
     "common/nfc_tag.cc"
