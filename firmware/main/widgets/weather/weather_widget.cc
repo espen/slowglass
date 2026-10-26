@@ -3,7 +3,7 @@
  * @brief Weather widget: MET Norway forecast dashboard (+ detail page)
  *
  * Owns the full-bleed weather dashboard and its hourly-detail page, and the
- * "weather" data source (60-minute default, registered by weather_api_init).
+ * "weather" data source (45-minute default, registered by weather_api_init).
  */
 
 #include "widgets/widget.h"

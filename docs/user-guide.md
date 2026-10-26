@@ -102,7 +102,8 @@ that's the panel clearing ghost images of the previous screen.
 ### Weather
 
 A full-screen forecast dashboard (MET Norway data). It refreshes on its
-own schedule (default: every 60 minutes).
+own schedule (default: every 45 minutes). The current temperature is the
+forecast for the hour nearest the time of the fetch.
 
 - **BOOT long press** — fetch the forecast right now.
 
@@ -260,7 +261,7 @@ Valid page names: `weather`, `doorsign`, `gallery`, `calendar`, `news`,
 always included in the Apps menu automatically. Home/enabled changes apply
 immediately — no reboot needed.
 
-Interval keys are data-source names: `weather` (default 60 min) and
+Interval keys are data-source names: `weather` (default 45 min) and
 `makeplans` (default 15 min, listed once the door sign is paired). An
 interval of `0` disables that source.
 
@@ -275,7 +276,7 @@ server stopped and the slideshow off, it deep-sleeps after an idle period
 
 **On battery** it duty-cycles. A scheduled wake fetches the data for the
 page on screen, redraws, and goes straight back to sleep (well under a
-minute). It then sleeps for that page's refresh interval — 60 minutes for
+minute). It then sleeps for that page's refresh interval — 45 minutes for
 weather, 15 for the door sign (which also wakes at booking boundaries),
 60 for pages without live data. Waking with **BOOT**, or pressing any
 button during a wake, keeps it up for about 4 minutes so you can use it.

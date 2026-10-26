@@ -6,7 +6,7 @@
  * 1. Geolocate once via ip-api.com (HTTP, no key). Fallback: New York City.
  * 2. GET https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=..&lon=..
  *    with an identifying User-Agent (MET Norway ToS) and the certificate bundle.
- * 3. Walk properties.timeseries: entry 0 = "now"; per-entry local calendar day
+ * 3. Walk properties.timeseries: entry nearest the clock = "now"; per-entry local calendar day
  *    (UTC time + geolocated offset) buckets today/tomorrow min/max temperatures.
  *
  * The compact response is ~40 KB, so the body is buffered on the heap
@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <ctime>
 
 static const char* kTag = "WeatherApi";
 
@@ -436,10 +437,25 @@ static bool ParseForecast(const char* json, WeatherData* out) {
         return nullptr;
     };
 
-    // --- Current conditions from the first entry ---
+    auto entry_epoch = [](cJSON* entry) -> int64_t {
+        cJSON* t = cJSON_GetObjectItem(entry, "time");
+        return ParseIso8601Utc(cJSON_IsString(t) ? t->valuestring : nullptr);
+    };
+
+    // --- Current conditions from the hourly entry nearest to "now" ---
+    // The series starts at the top of the current hour, so entry 0 lags by up
+    // to an hour; from :30 onward the next hour is the better estimate.
+    // Device clock (SNTP) when synced, else the first entry's time.
     cJSON* now_entry = cJSON_GetArrayItem(series, 0);
-    cJSON* now_time = cJSON_GetObjectItem(now_entry, "time");
-    int64_t now_epoch = ParseIso8601Utc(cJSON_IsString(now_time) ? now_time->valuestring : nullptr);
+    int64_t entry_time = entry_epoch(now_entry);
+    const int64_t clock = (int64_t)time(nullptr);
+    const int64_t now_epoch = clock > 1700000000 ? clock : entry_time;
+    for (cJSON* e = now_entry->next; e; e = e->next) {
+        const int64_t t = entry_epoch(e);
+        if (t == 0 || std::abs((long long)(t - now_epoch)) >= std::abs((long long)(entry_time - now_epoch))) break;
+        now_entry = e;
+        entry_time = t;
+    }
     int64_t today = LocalDayIndex(now_epoch, s_utc_offset_sec);
 
     double temp_now = 0, humidity = 0, wind_speed = 0, wind_dir_deg = -1, pressure_hpa = 0;
@@ -506,12 +522,12 @@ static bool ParseForecast(const char* json, WeatherData* out) {
         int64_t epoch = ParseIso8601Utc(cJSON_IsString(t) ? t->valuestring : nullptr);
         if (epoch == 0) continue;
 
-        // --- Hourly timeline: entries after "now", next 24 h ---
+        // --- Hourly timeline: entries after the "now" entry, next 24 h ---
         // (MET keeps 1 h resolution for the first ~2 days, so these arrive
         // as consecutive hours: hourly[0] = +1 h, hourly[1] = +2 h, ...)
         // 24 h gives the dashboard's +12 h slot headroom to survive stale
         // renders (hourly fetch cycle + the deep-sleep snapshot seeding).
-        if (epoch > now_epoch && epoch <= now_epoch + 24 * 3600) {
+        if (epoch > entry_time && epoch <= entry_time + 24 * 3600) {
             double h_temp;
             if (instant_detail(entry, "air_temperature", &h_temp)) {
                 WeatherHourly h;
@@ -764,7 +780,7 @@ void weather_api_init(WeatherCallback callback) {
 
     // Scheduling (task spawning, periodic timer, NVS interval override under
     // "datasrc"/"weather") is owned by the data-source registry.
-    data_source_register({"weather", 60, []() { DoFetch(nullptr); }});
+    data_source_register({"weather", 45,[]() { DoFetch(nullptr); }});
 }
 
 bool weather_api_fetch_now() {

@@ -9,7 +9,7 @@ geolocation (fallback: New York) and an hourly-detail page.
 - `weather_widget.cc` — the `WidgetDef`: both pages, network-up wiring,
   HTTP registration.
 - `weather_api.{h,cc}` — forecast client; registers the `weather` data
-  source (60-minute default); location override storage.
+  source (45-minute default); location override storage.
 - `weather_http.{h,cc}` — `/weather` location config page + `GET/POST
   /api/weather`.
 - `weather_renderer.{h,cc}` — the dashboard page.
@@ -19,6 +19,11 @@ geolocation (fallback: New York) and an hourly-detail page.
 
 ## Data freshness and caching
 
+- "Now" (temperature, feels-like, icon, wind, humidity) is the forecast
+  hour nearest the device clock at fetch time: from :30 onward that is the
+  next hour, since MET's series starts at the top of the current hour. The
+  hourly timeline starts after that entry. Falls back to the first entry
+  if the clock isn't synced yet.
 - The last successful forecast is persisted to NVS (`weather/snap`) and
   seeds the renderers at UI startup, so after a deep-sleep wake or reboot
   the dashboard shows the previous fetch immediately. "Waiting for weather
