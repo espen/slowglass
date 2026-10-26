@@ -71,13 +71,17 @@ it also starts a LAN web server for configuration.
 
 ### Device web UI (LAN, USB power)
 
+Every page has a top menu linking to the others, in the device's page order.
+
 | URL | Purpose |
 | --- | --- |
-| `/` | Photo upload and gallery management |
-| `/weather` | Weather location override (lat/lon/city — IP geolocation is wrong behind a VPN) |
+| `/` | Overview: power, battery, home page, and links to every page |
+| `/gallery` | Photo upload and gallery management, slideshow, stop/sleep |
+| `/weather` | Weather refresh interval and location override (lat/lon/city — IP geolocation is wrong behind a VPN) |
 | `/makeplans` | Door-sign pairing with a MakePlans room display code |
+| `/device` | Power, battery-run log (drain per day, wakes, time awake), WiFi, memory, firmware |
 | `/api/pages` | GET/POST home page, enabled pages, data-source intervals |
-| `/api/weather`, `/api/makeplans` | The JSON APIs behind the pages above |
+| `/api/device`, `/api/weather`, `/api/makeplans` | The JSON APIs behind the pages above |
 
 Which page the device boots into is runtime config, not a build:
 `curl -X POST http://<device>/api/pages -d '{"home":"doorsign"}'`.

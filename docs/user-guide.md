@@ -102,8 +102,9 @@ that's the panel clearing ghost images of the previous screen.
 ### Weather
 
 A full-screen forecast dashboard (MET Norway data). It refreshes on its
-own schedule (default: every 45 minutes). The current temperature is the
-forecast for the hour nearest the time of the fetch.
+own schedule (default: every 45 minutes; change it under **Refresh every**
+on the `/weather` page). The current temperature is the forecast for the
+hour nearest the time of the fetch.
 
 - **BOOT long press** — fetch the forecast right now.
 
@@ -138,14 +139,15 @@ done from the web UI, not on the device.
 From the Gallery, **long-press BOOT**. The device opens a hotspot:
 
 - Network: **`InkScreen-AP`**, password **`12345678`**
-- Browse to **`http://192.168.4.1`**
+- Browse to **`http://192.168.4.1/gallery`** (the address is shown on the
+  panel)
 
 Upload any JPEG/PNG — the page letterboxes it to 400×300 and dithers it to
 the panel's four colors before sending. **Long-press BOOT** again to exit.
 
 If the device is on your home network with the LAN server running (see
 [The web UI](#the-web-ui)), you can skip hotspot mode entirely and manage
-photos at the device's LAN address.
+photos on the **Gallery** page at the device's LAN address.
 
 ### Calendar
 
@@ -229,14 +231,40 @@ Settings → Network → LAN IP; open `http://<that address>/` in a browser.
 (On battery the server doesn't auto-start — it would drain the battery —
 but you can switch it on manually in Settings.)
 
+Every page has a top menu to move between them: Overview first, then the
+pages in the same order as the device's Apps menu, then Device.
+
 | Page | What you can do |
 | --- | --- |
-| `/` | Upload photos (auto-converted to the panel's colors), view/delete/reorder the gallery, edit photo captions, show a specific photo on the panel, set the slideshow interval, stop the service, or put the device to sleep |
-| `/weather` | Set the weather location manually (city label, latitude, longitude, UTC offset), or switch back to automatic IP-based location |
+| `/` | Overview: power source, battery level, home page, the device's Apps menu, firmware version, and a link to each page below |
+| `/gallery` | Upload photos (auto-converted to the panel's colors), view/delete/reorder the gallery, edit photo captions, show a specific photo on the panel, set the slideshow interval, stop the service, or put the device to sleep |
+| `/weather` | Set how often the forecast refreshes (30 min to daily), set the weather location manually (city label, latitude, longitude, UTC offset), or switch back to automatic IP-based location |
 | `/makeplans` | Pair the door sign: enter your MakePlans account name, the room's resource ID, and a pairing code (generated in MakePlans admin under the resource's "Room display" — codes are valid for 10 minutes). You can also unpair, trigger a fetch, or set the NFC booking link |
+| `/device` | Device status and the battery-run log — see [Device status](#device-status) |
 
 The same pages are also served in photo-transfer hotspot mode at
 `http://192.168.4.1`.
+
+### Device status
+
+`/device` shows two panels:
+
+- **Now** — power source (USB: charging or full), battery level and
+  voltage, uptime, why the device last restarted (power on, deep sleep
+  wake, crash, watchdog, brownout, …), WiFi signal, free memory, device
+  time, and firmware version. On USB the battery reads high while charging.
+- **Battery run** — a log of the last time the device ran unplugged. It
+  starts when USB is pulled (or the device boots without USB) and ends
+  when USB is plugged back in. It shows when it was unplugged and plugged
+  in, the battery level at the start and at the last reading, the drain
+  per day and an estimate of how long a full charge lasts (once the run is
+  over an hour long), timer and button wakes, wakes per hour, and total
+  and average time awake.
+
+The run is recorded while on battery but can only be read back on USB,
+since the web UI doesn't run on battery: unplug, use the device for a
+while, plug back in, then open `/device`. A new run replaces the previous
+one. The same data is available as JSON at `/api/device`.
 
 ### Choosing pages (home page and enabled pages)
 

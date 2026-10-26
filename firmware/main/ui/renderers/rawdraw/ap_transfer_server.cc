@@ -12,6 +12,7 @@
 #include "common/photo_storage.h"
 #include "settings.h"
 #include "ui/page_config.h"
+#include "ui/rawdraw_ui_manager.h"
 #include "widgets/widget_registry.h"
 #include "wifi_manager.h"
 
@@ -48,7 +49,7 @@ constexpr const char* kApPassword = "12345678";
 constexpr const char* kApIp = "192.168.4.1";
 constexpr const char* kGalleryNamespace = "gallery";
 // Number of httpd_register_uri_handler calls in StartHttpServer below.
-constexpr size_t kCoreUriHandlerCount = 15;
+constexpr size_t kCoreUriHandlerCount = 17;
 constexpr const char* kSlideshowIntervalKey = "slide_min";
 
 // Screen dimensions
@@ -56,6 +57,43 @@ constexpr int kScreenWidth = 400;
 constexpr int kScreenHeight = 300;
 constexpr size_t kImage1bppSize = kScreenWidth * kScreenHeight / 8;
 constexpr size_t kImage2bppSize = kScreenWidth * kScreenHeight * 2 / 8;
+
+// Top menu shared by every web UI page: each page loads /nav.js first thing
+// in <body>. NavJsHandler prepends `window.SG_LINKS=[...]` (core pages plus
+// every widget's web_path, in the device's page order) so menu and overview
+// always match the build and config.
+const char kNavJs[] = R"JS(
+(function(){var p=location.pathname,h='';
+SG_LINKS.forEach(function(l){h+='<a href="'+l.path+'"'+(l.path===p?' class="on"':'')+'>'+l.title+'</a>'});
+var st=document.createElement('style');
+st.textContent='.sgnav{display:flex;gap:4px;overflow-x:auto;background:#111;padding:8px 10px}.sgnav a{color:#fff;text-decoration:none;font:700 13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:6px 10px;border-radius:4px;white-space:nowrap}.sgnav a.on{background:#ffd900;color:#111}';
+document.head.appendChild(st);
+document.currentScript.insertAdjacentHTML('afterend','<nav class="sgnav">'+h+'</nav>')})();
+)JS";
+
+// Root page: a card per web UI page plus a live device summary.
+const char kOverviewHtml[] = R"HTML(
+<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Slowglass</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#ece8dc;color:#171717;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px}.app{max-width:440px;margin:0 auto;padding:12px}.brand{font-weight:800;font-size:18px;margin-bottom:10px}.panel{background:#fff;border:2px solid #111;border-radius:6px;box-shadow:3px 3px 0 #111;margin-bottom:12px;padding:12px}a.panel{display:block;color:inherit;text-decoration:none}h2{font-size:15px;margin:0 0 4px}.muted{color:#555;line-height:1.4}table{width:100%;border-collapse:collapse}td{padding:3px 0}td:first-child{color:#555;width:45%}td:last-child{font-weight:700}
+</style></head><body><script src="/nav.js"></script><main class="app">
+<div class="brand">Slowglass</div>
+<div class="panel"><table id="sum"><tr><td>Loading...</td></tr></table></div>
+<div id="cards"></div>
+<script>
+SG_LINKS.forEach(function(l){if(l.path==='/')return;var a=document.createElement('a'),t=document.createElement('h2'),d=document.createElement('div');
+a.className='panel';a.href=l.path;t.textContent=l.title;d.className='muted';d.textContent=l.summary;a.appendChild(t);a.appendChild(d);
+document.getElementById('cards').appendChild(a)});
+function rows(list){var t=document.getElementById('sum');t.innerHTML='';list.forEach(function(r){
+var tr=document.createElement('tr'),a=document.createElement('td'),b=document.createElement('td');
+a.textContent=r[0];b.textContent=r[1];tr.appendChild(a);tr.appendChild(b);t.appendChild(tr)})}
+fetch('/api/device').then(function(r){return r.json()}).then(function(d){
+rows([['Power',d.power==='battery'?'Battery':'USB'],['Battery',d.battery_pct>=0?d.battery_pct+'%':'?'],
+['Home page',SG_HOME],['Apps menu on device',SG_APPS.join(', ')],['Firmware',d.firmware]])
+}).catch(function(){rows([['Status','Device unreachable']])});
+</script></main></body></html>
+)HTML";
 
 // Device status and battery-run log, served at /device. Pure client of
 // /api/device. The battery run is recorded while unplugged and read back here
@@ -65,8 +103,8 @@ const char kDeviceHtml[] = R"HTML(
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#ece8dc;color:#171717;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px}.app{max-width:440px;margin:0 auto;padding:12px}.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.brand{font-weight:800;font-size:18px}.btn{border:2px solid #111;background:#fff;color:#111;border-radius:5px;padding:6px 10px;font-weight:800;font-size:13px;box-shadow:2px 2px 0 #111;text-decoration:none}.panel{background:#fff;border:2px solid #111;border-radius:6px;box-shadow:3px 3px 0 #111;margin-bottom:12px;padding:12px}h2{font-size:15px;margin:0 0 8px}table{width:100%;border-collapse:collapse}td{padding:4px 0;vertical-align:top}td:first-child{color:#555;width:45%}td:last-child{font-weight:700;font-variant-numeric:tabular-nums}.hint{color:#555;font-size:12px;margin-top:8px;line-height:1.45}.err{color:#c81e1e;font-weight:700}
-</style></head><body><main class="app">
-<div class="top"><div class="brand">Device Status</div><a class="btn" href="/">Back</a></div>
+</style></head><body><script src="/nav.js"></script><main class="app">
+<div class="top"><div class="brand">Device Status</div></div>
 <div class="panel"><h2>Now</h2><table id="now"><tr><td>Loading...</td></tr></table>
 <div class="hint">On USB the battery reads high while charging.</div></div>
 <div class="panel"><h2>Battery run</h2><table id="run"><tr><td>Loading...</td></tr></table>
@@ -121,8 +159,8 @@ const char kUploadHtml[] = R"HTML(
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#ece8dc;color:#171717;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:12px}.app{max-width:520px;margin:0 auto;padding:10px}.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}.brand{font-weight:800;font-size:16px}.pill{border:1px solid #111;background:#ffd900;border-radius:3px;padding:3px 6px;font-size:11px}.panel{background:#fff;border:2px solid #111;border-radius:6px;box-shadow:3px 3px 0 #111;margin-bottom:10px;padding:9px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.muted{color:#555}.btn{border:2px solid #111;background:#ff3b30;color:#fff;border-radius:5px;padding:8px 10px;font-weight:800;font-size:12px;box-shadow:2px 2px 0 #111}.btn.secondary{background:#fff;color:#111}.btn.yellow{background:#ffd900;color:#111}.btn.danger{background:#111;color:#fff}.btn.icon{width:32px;height:32px;border-radius:50%;padding:0;font-size:18px;line-height:1}.btn:disabled{opacity:.45}.file{position:absolute;left:-9999px}.radio{display:inline-flex;gap:5px;align-items:center;border:1px solid #111;border-radius:4px;padding:5px 7px;background:#fafafa}.radio input{margin:0}.preview{width:100%;aspect-ratio:4/3;border:2px solid #111;background:#fff;image-rendering:pixelated;margin-top:8px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.card{border:2px solid #111;border-radius:5px;background:#fff;overflow:hidden;position:relative}.thumb{width:100%;aspect-ratio:4/3;background:#f8f8f8;display:block;image-rendering:pixelated}.meta{padding:6px}.title{font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.body{font-size:11px;color:#444;line-height:1.35;height:30px;overflow:hidden}.check{position:absolute;top:5px;left:5px;width:20px;height:20px}.tag{position:absolute;top:5px;right:5px;background:#ffd900;border:1px solid #111;border-radius:3px;padding:2px 4px;font-size:10px}.bar{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:8px 0}.status{min-height:18px;color:#333}.note{border:2px solid #111;background:#fffbe6;border-radius:6px;padding:9px;margin-bottom:10px;box-shadow:3px 3px 0 #111}.note ul{margin:6px 0 0 18px;padding:0;line-height:1.55}.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:12px}.modal.open{display:flex}.dialog{max-width:520px;width:100%;background:#fff;border:2px solid #111;border-radius:7px;box-shadow:4px 4px 0 #111;position:relative;padding:10px}.close{position:absolute;right:8px;top:8px;border:2px solid #111;background:#fff;border-radius:50%;width:28px;height:28px;font-weight:900}.big{width:100%;aspect-ratio:4/3;border:2px solid #111;image-rendering:pixelated}.empty{padding:18px;text-align:center;border:1px dashed #999;background:#fafafa}.split{display:grid;grid-template-columns:1fr;gap:8px}@media(min-width:460px){.split{grid-template-columns:190px 1fr}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
-</style></head><body><main class="app">
-<div class="top"><div><div class="brand">InkScreen Transfer</div><div class="muted" id="endpoint">Loading address...</div></div><div class="row"><a class="btn secondary" href="/device" style="text-decoration:none">Device</a><button class="btn secondary" id="settingsBtn">Settings</button><button class="btn secondary icon" id="helpBtn">!</button><div class="pill">400x300</div></div></div>
+</style></head><body><script src="/nav.js"></script><main class="app">
+<div class="top"><div><div class="brand">InkScreen Transfer</div><div class="muted" id="endpoint">Loading address...</div></div><div class="row"><button class="btn secondary" id="settingsBtn">Settings</button><button class="btn secondary icon" id="helpBtn">!</button><div class="pill">400x300</div></div></div>
 <section class="note" id="helpPanel" style="display:none"><b>How it works</b><ul><li>Upload 1 BP black/white or 2 BP four-color images; saved photos appear in the device gallery.</li><li>Slideshow off: the full-screen photo stays fixed. On: the device cycles photos at the chosen interval.</li><li>When the LAN service is on, the device's local IP shows at the top; manage photos from any device on your network.</li><li>Stop service only stops this web page; Stop &amp; sleep also turns off WiFi and enters deep sleep — press BOOT to wake.</li><li>Max battery: pick a photo, turn slideshow off, then Stop &amp; sleep — the e-paper keeps the last image.</li></ul></section>
 <section class="panel split"><div><div class="title">Send Image</div><p class="muted">Choose an image, preview the conversion, then send it to the device.</p><div class="row"><label class="radio"><input name="fmt" type="radio" value="1bpp" checked>1 BP B/W</label><label class="radio"><input name="fmt" type="radio" value="bwry2bpp">2 BP 4-color</label></div><div class="row" style="margin-top:8px"><button class="btn yellow" id="pick">Choose image</button><button class="btn" id="send" disabled>Send</button></div><input class="file" id="file" type="file" accept="image/*"><div class="status" id="status">No image selected</div></div><div><canvas class="preview" id="preview" width="400" height="300"></canvas></div></section>
 <section class="panel" id="settingsPanel" style="display:none"><div class="bar"><b>Slideshow interval</b><span class="muted" id="settingsState"></span></div><div class="row"><label class="radio"><input name="slide" type="radio" value="0">Off</label><label class="radio"><input name="slide" type="radio" value="5">5min</label><label class="radio"><input name="slide" type="radio" value="10">10min</label><label class="radio"><input name="slide" type="radio" value="30">30min</label><button class="btn yellow" id="saveSettings">Save</button><button class="btn secondary" id="stopService">Stop service</button><button class="btn danger" id="sleepNow">Stop & sleep</button></div></section>
@@ -498,10 +536,26 @@ bool ApTransferServer::StartHttpServer() {
     httpd_uri_t index_uri = {
         .uri = "/",
         .method = HTTP_GET,
-        .handler = IndexHandler,
+        .handler = OverviewHandler,
         .user_ctx = this
     };
     if (httpd_register_uri_handler(server_, &index_uri) != ESP_OK) return false;
+
+    httpd_uri_t gallery_uri = {
+        .uri = "/gallery",
+        .method = HTTP_GET,
+        .handler = GalleryHandler,
+        .user_ctx = this
+    };
+    if (httpd_register_uri_handler(server_, &gallery_uri) != ESP_OK) return false;
+
+    httpd_uri_t nav_uri = {
+        .uri = "/nav.js",
+        .method = HTTP_GET,
+        .handler = NavJsHandler,
+        .user_ctx = this
+    };
+    if (httpd_register_uri_handler(server_, &nav_uri) != ESP_OK) return false;
 
     httpd_uri_t upload_uri = {
         .uri = "/upload",
@@ -624,7 +678,75 @@ bool ApTransferServer::StartHttpServer() {
     return true;
 }
 
-esp_err_t ApTransferServer::IndexHandler(httpd_req_t* req) {
+esp_err_t ApTransferServer::OverviewHandler(httpd_req_t* req) {
+    httpd_resp_set_type(req, "text/html");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "Connection", "close");
+    esp_err_t ret = httpd_resp_send(req, kOverviewHtml, strlen(kOverviewHtml));
+    CloseCurrentSession(req);
+    return ret;
+}
+
+esp_err_t ApTransferServer::NavJsHandler(httpd_req_t* req) {
+    // Menu order: Overview, the web pages of the device's enabled pages in
+    // their Apps-menu order, the remaining web pages, Device. Titles and
+    // summaries are compile-time constants, so no JSON escaping is needed.
+    struct Link { const char* path; const char* title; const char* summary; };
+    std::vector<Link> links = {{"/", "Overview", ""}};
+    auto add = [&links](const Link& link) {
+        for (const auto& l : links) {
+            if (strcmp(l.path, link.path) == 0) return;
+        }
+        links.push_back(link);
+    };
+    const Link gallery = {"/gallery", "Gallery",
+                          "Send photos, manage the gallery and slideshow, stop or sleep"};
+    const std::vector<ui::RawDrawPageId> enabled = ui::pageconfig::EnabledPages();
+    for (ui::RawDrawPageId page : enabled) {
+        if (page == ui::RawDrawPageId::Gallery) {
+            add(gallery);
+        } else if (const widgets::WidgetDef* def = widgets::FindWidget(page)) {
+            if (def->web_path) add({def->web_path, def->web_title, def->web_summary});
+        }
+    }
+    add(gallery);
+    for (const auto& def : widgets::All()) {
+        if (def.web_path) add({def.web_path, def.web_title, def.web_summary});
+    }
+    add({"/device", "Device", "Power, battery-run log, WiFi, memory and firmware"});
+
+    std::string js = "window.SG_LINKS=[";
+    for (size_t i = 0; i < links.size(); ++i) {
+        if (i > 0) js += ",";
+        js += "{\"path\":\"";
+        js += links[i].path;
+        js += "\",\"title\":\"";
+        js += links[i].title;
+        js += "\",\"summary\":\"";
+        js += links[i].summary ? links[i].summary : "";
+        js += "\"}";
+    }
+    // The device's own Apps menu and home page, by title, for the overview.
+    js += "];window.SG_APPS=[";
+    for (size_t i = 0; i < enabled.size(); ++i) {
+        if (i > 0) js += ",";
+        js += "\"";
+        js += ui::RawDrawUiManager::GetPageTitle(enabled[i]);
+        js += "\"";
+    }
+    js += "];window.SG_HOME=\"";
+    js += ui::RawDrawUiManager::GetPageTitle(ui::pageconfig::HomePage());
+    js += "\";";
+    js += kNavJs;
+    httpd_resp_set_type(req, "application/javascript");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "Connection", "close");
+    esp_err_t ret = httpd_resp_send(req, js.c_str(), js.size());
+    CloseCurrentSession(req);
+    return ret;
+}
+
+esp_err_t ApTransferServer::GalleryHandler(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/html");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "Connection", "close");

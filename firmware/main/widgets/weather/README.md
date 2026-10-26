@@ -10,8 +10,8 @@ geolocation (fallback: New York) and an hourly-detail page.
   HTTP registration.
 - `weather_api.{h,cc}` — forecast client; registers the `weather` data
   source (45-minute default); location override storage.
-- `weather_http.{h,cc}` — `/weather` location config page + `GET/POST
-  /api/weather`.
+- `weather_http.{h,cc}` — `/weather` page (refresh interval, location) +
+  `GET/POST /api/weather`.
 - `weather_renderer.{h,cc}` — the dashboard page.
 - `weather_detail_renderer.{h,cc}` — hourly detail page (no quick-switch
   entry; reachable programmatically).
@@ -38,7 +38,8 @@ geolocation (fallback: New York) and an hourly-detail page.
 
 ## Configuration
 
-Refresh interval override: NVS `datasrc/weather` (minutes, 0 = disabled).
+Refresh interval override: NVS `datasrc/weather` (minutes, 0 = disabled),
+set from `/weather` or `POST /api/weather {"interval_min":90}` (1-1440).
 
 Location override (wins over IP geolocation — essential behind a VPN):
 NVS `weather/lat|lon|city|tzmin`, set from `http://<device>/weather` or

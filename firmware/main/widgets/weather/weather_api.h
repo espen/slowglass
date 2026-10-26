@@ -109,11 +109,14 @@ std::string SymbolToEnglish(const std::string& symbol);
  */
 using WeatherCallback = std::function<void(const WeatherData&)>;
 
+/** Refresh interval of the "weather" data source when NVS has no override. */
+constexpr int kWeatherDefaultIntervalMinutes = 45;
+
 /**
  * @brief Initialize the weather client
  *
  * Resolves location from the public IP (fallback: New York City),
- * fetches immediately, then auto-refreshes hourly via esp_timer.
+ * fetches immediately, then refreshes on the "weather" data source interval.
  * Call after the network is connected.
  */
 void weather_api_init(WeatherCallback callback);

@@ -82,6 +82,9 @@ void RegisterWeatherWidget() {
     def.on_network_up = OnNetworkUp;
     def.register_http = weather_register_http;
     def.http_handler_count = kWeatherHttpHandlerCount;
+    def.web_path = "/weather";
+    def.web_title = "Weather";
+    def.web_summary = "Forecast location and refresh interval";
     Register(std::move(def));
 }
 

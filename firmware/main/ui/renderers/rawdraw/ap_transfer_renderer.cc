@@ -151,7 +151,10 @@ void ApTransferRenderer::RenderInstructions(uint8_t* fb, int width, int height) 
         if (line[0] != '\0') {
             // Highlight URL
             bool is_url = (strncmp(line, "http://", 7) == 0);
-            const lv_font_t* use_font = is_url ? title_font_ : font_;
+            // Large font for the URL unless it would run off the panel
+            const lv_font_t* use_font =
+                is_url && MeasureTextWidth(line, title_font_) <= width - left_margin - 75 - 10
+                    ? title_font_ : font_;
             
             DrawText(fb, width, left_margin + 75,
                      InkCenteredTextTopY(use_font, line, y, 0),
@@ -268,7 +271,7 @@ void ApTransferRenderer::UseDefaultTransferInstructions() {
     SetInstructionContent("Image Transfer",
                           "InkScreen-AP",
                           "12345678",
-                          "http://192.168.4.1",
+                          "http://192.168.4.1/gallery",
                           "",
                           "Hold BOOT to exit");
 }

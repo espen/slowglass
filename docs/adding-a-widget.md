@@ -35,6 +35,9 @@ discovers it only through the widget registry.
        // def.init                 — boot-time setup
        // def.on_network_up        — wire API callback -> renderer (idempotent!)
        // def.register_http + def.http_handler_count — web endpoints
+       // def.web_path/web_title/web_summary — list your page in the web
+       //   UI's top menu and overview (pages must load /nav.js first
+       //   thing in <body>)
        // def.on_lan_server_started — e.g. show a config URL on the page
        // def.minutes_to_next_wake — shorten battery deep-sleep
        Register(std::move(def));

@@ -9,6 +9,8 @@
  *                      "utc_offset_min":120}
  *   POST /api/weather {"clear":true}       -> back to IP geolocation
  *   POST /api/weather {"fetch":true}       -> refetch now
+ *   POST /api/weather {"interval_min":45}  -> refresh interval (1-1440,
+ *        applies live; GET returns it as interval_min)
  *   POST /api/weather {"refresh_location":true} -> drop the stored IP
  *        geolocation, re-detect, and refetch (IP geolocation otherwise runs
  *        once and the result is kept forever)
@@ -19,7 +21,9 @@
 
 #include "widgets/weather/weather_http.h"
 
+#include "common/data_source.h"
 #include "common/httpd_helpers.h"
+#include "settings.h"
 #include "widgets/weather/weather_api.h"
 
 #include <esp_log.h>
@@ -34,17 +38,30 @@ namespace widgets {
 namespace {
 
 const char* kTag = "WeatherHttp";
+constexpr int kMaxIntervalMinutes = 24 * 60;
+
+int IntervalMinutes() {
+    Settings nvs("datasrc", false);
+    return nvs.GetInt("weather", kWeatherDefaultIntervalMinutes);
+}
 
 const char kWeatherHtml[] = R"HTML(
-<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Weather Location</title>
+<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Weather</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <style>
-*{box-sizing:border-box}body{margin:0;background:#ece8dc;color:#171717;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px}.app{max-width:440px;margin:0 auto;padding:12px}.brand{font-weight:800;font-size:18px;margin-bottom:10px}.panel{background:#fff;border:2px solid #111;border-radius:6px;box-shadow:3px 3px 0 #111;margin-bottom:12px;padding:12px}.status{font-weight:700}.status.ok{color:#0a7d2c}.status.err{color:#c81e1e}label{display:block;font-weight:700;margin:10px 0 4px}input{width:100%;border:2px solid #111;border-radius:4px;padding:8px;font-size:15px;background:#fafafa}.hint{color:#555;font-size:12px;margin-top:3px}.row{display:flex;gap:8px;margin-top:14px}.cols{display:flex;gap:8px}.cols>div{flex:1}.btn{flex:1;border:2px solid #111;background:#ff3b30;color:#fff;border-radius:5px;padding:10px;font-weight:800;font-size:14px;box-shadow:2px 2px 0 #111}.btn.secondary{background:#fff;color:#111;flex:0 0 auto}.btn:disabled{opacity:.45}.note{border:2px solid #111;background:#fffbe6;border-radius:6px;padding:10px;box-shadow:3px 3px 0 #111;line-height:1.5;font-size:13px}
-</style></head><body><main class="app">
-<div class="brand">Weather Location</div>
+*{box-sizing:border-box}body{margin:0;background:#ece8dc;color:#171717;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px}.app{max-width:440px;margin:0 auto;padding:12px}.brand{font-weight:800;font-size:18px;margin-bottom:10px}.panel{background:#fff;border:2px solid #111;border-radius:6px;box-shadow:3px 3px 0 #111;margin-bottom:12px;padding:12px}.status{font-weight:700}.status.ok{color:#0a7d2c}.status.err{color:#c81e1e}label{display:block;font-weight:700;margin:10px 0 4px}input,select{width:100%;border:2px solid #111;border-radius:4px;padding:8px;font-size:15px;background:#fafafa}.hint{color:#555;font-size:12px;margin-top:3px}.row{display:flex;gap:8px;margin-top:14px}.cols{display:flex;gap:8px}.cols>div{flex:1}.btn{flex:1;border:2px solid #111;background:#ff3b30;color:#fff;border-radius:5px;padding:10px;font-weight:800;font-size:14px;box-shadow:2px 2px 0 #111}.btn.secondary{background:#fff;color:#111;flex:0 0 auto}.btn:disabled{opacity:.45}.note{border:2px solid #111;background:#fffbe6;border-radius:6px;padding:10px;box-shadow:3px 3px 0 #111;line-height:1.5;font-size:13px}
+</style></head><body><script src="/nav.js"></script><main class="app">
+<div class="brand">Weather</div>
 <div class="panel"><div class="status" id="status">Loading...</div>
 <div class="row" id="relocrow" style="display:none">
 <button type="button" class="btn secondary" id="reloc">Re-detect location</button></div></div>
+<div class="panel">
+<label for="interval" style="margin-top:0">Refresh every</label>
+<select id="interval"><option value="30">30 minutes</option><option value="45">45 minutes</option>
+<option value="60">60 minutes</option><option value="90">90 minutes</option>
+<option value="120">2 hours</option><option value="1440">Daily</option></select>
+<div class="hint" id="interval_hint">How often the forecast is fetched. Shorter drains the battery faster; the current temperature is from the last fetch, so longer intervals let it fall behind.</div>
+</div>
 <form class="panel" id="form">
 <label for="city">City label</label>
 <input id="city" placeholder="Oslo" maxlength="48" required>
@@ -78,6 +95,9 @@ if(j.override){show('Override: '+(j.city||'(no label)')+' ('+j.lat+', '+j.lon+')
 el('city').value=j.city||'';el('lat').value=j.lat;el('lon').value=j.lon;
 if(typeof j.utc_offset_min==='number')el('tz').value=j.utc_offset_min;}
 else{show('Auto (IP geolocation): currently '+(j.resolved_city||'unresolved'),'');}
+var I=el('interval'),v=String(j.interval_min);
+if(!I.querySelector('option[value="'+v+'"]')){var o=document.createElement('option');
+o.value=v;o.textContent=v+' minutes';I.appendChild(o)}I.value=v;
 }).catch(function(){show('Device unreachable','err')})}
 el('reloc').addEventListener('click',function(){
 show('Re-detecting location...');el('reloc').disabled=true;
@@ -101,6 +121,11 @@ el('save').disabled=false;
 if(j.success){show('Saved - fetching '+el('city').value.trim()+' weather now','ok')}
 else{show('Failed: '+(j.error||'unknown'),'err')}})
 .catch(function(){el('save').disabled=false;show('Request failed','err')})});
+el('interval').addEventListener('change',function(){
+var H=el('interval_hint');
+fetch('/api/weather',{method:'POST',body:JSON.stringify({interval_min:parseInt(this.value,10)})})
+.then(function(r){return r.json()}).then(function(j){H.textContent=j.success?'Saved.':'Could not save: '+j.error})
+.catch(function(){H.textContent='Could not save - device unreachable'})});
 el('clear').addEventListener('click',function(){
 fetch('/api/weather',{method:'POST',body:JSON.stringify({clear:true})})
 .then(function(){el('city').value='';el('lat').value='';el('lon').value='';
@@ -140,6 +165,24 @@ esp_err_t WeatherConfigHandler(httpd_req_t* req) {
         cJSON* clear = cJSON_GetObjectItemCaseSensitive(root, "clear");
         cJSON* fetch = cJSON_GetObjectItemCaseSensitive(root, "fetch");
         cJSON* reloc = cJSON_GetObjectItemCaseSensitive(root, "refresh_location");
+        cJSON* interval = cJSON_GetObjectItemCaseSensitive(root, "interval_min");
+        if (interval != nullptr) {
+            if (!cJSON_IsNumber(interval) || interval->valueint < 1 ||
+                interval->valueint > kMaxIntervalMinutes) {
+                cJSON_Delete(root);
+                web::SendJson(req, "{\"success\":false,\"error\":\"invalid_interval\"}");
+                return ESP_OK;
+            }
+            {
+                Settings nvs("datasrc", true);
+                nvs.SetInt("weather", interval->valueint);
+            }
+            data_sources_reload();
+            ESP_LOGI(kTag, "Weather interval set: %d min", interval->valueint);
+            cJSON_Delete(root);
+            web::SendJson(req, "{\"success\":true}");
+            return ESP_OK;
+        }
         if (cJSON_IsTrue(fetch)) {
             const bool started = weather_api_fetch_now();
             cJSON_Delete(root);
@@ -192,7 +235,8 @@ esp_err_t WeatherConfigHandler(httpd_req_t* req) {
     }
     json += ",\"resolved_city\":\"";
     json += JsonEscape(weather_api_get_city());
-    json += "\",\"success\":true}";
+    json += "\",\"interval_min\":" + std::to_string(IntervalMinutes());
+    json += ",\"success\":true}";
     web::SendJson(req, json.c_str());
     return ESP_OK;
 }

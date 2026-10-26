@@ -101,6 +101,14 @@ struct WidgetDef {
      *  max_uri_handlers so handlers can never be silently dropped. */
     size_t http_handler_count = 0;
 
+    /** The widget's web UI page ("/weather"), linked from the web UI's top
+     *  menu and overview. nullptr = no page of its own. */
+    const char* web_path = nullptr;
+    /** Menu label for web_path ("Weather"). */
+    const char* web_title = nullptr;
+    /** One-line description for the overview card. */
+    const char* web_summary = nullptr;
+
     /** The LAN web server came up at url_base ("http://192.168.1.60"). */
     void (*on_lan_server_started)(const std::string& url_base) = nullptr;
 

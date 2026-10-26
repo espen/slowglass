@@ -54,6 +54,9 @@ void RegisterMakePlansWidget() {
     def.on_network_up = OnNetworkUp;
     def.register_http = makeplans_register_http;
     def.http_handler_count = kMakePlansHttpHandlerCount;
+    def.web_path = "/makeplans";
+    def.web_title = "Door Sign";
+    def.web_summary = "Pair with a MakePlans room, refresh interval, NFC link";
     def.on_lan_server_started = OnLanServerStarted;
     // Wake at the next booking boundary if that comes sooner than the poll
     // interval, so the panel flips on time instead of up to a poll late.

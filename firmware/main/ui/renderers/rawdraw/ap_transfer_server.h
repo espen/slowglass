@@ -91,7 +91,9 @@ private:
     static void StartTask(void* arg);
 
     // HTTP handlers
-    static esp_err_t IndexHandler(httpd_req_t* req);
+    static esp_err_t OverviewHandler(httpd_req_t* req);
+    static esp_err_t GalleryHandler(httpd_req_t* req);
+    static esp_err_t NavJsHandler(httpd_req_t* req);
     static esp_err_t UploadHandler(httpd_req_t* req);
     static esp_err_t StatusHandler(httpd_req_t* req);
     static esp_err_t DevicePageHandler(httpd_req_t* req);

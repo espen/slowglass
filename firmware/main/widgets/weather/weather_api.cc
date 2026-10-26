@@ -780,7 +780,7 @@ void weather_api_init(WeatherCallback callback) {
 
     // Scheduling (task spawning, periodic timer, NVS interval override under
     // "datasrc"/"weather") is owned by the data-source registry.
-    data_source_register({"weather", 45,[]() { DoFetch(nullptr); }});
+    data_source_register({"weather", kWeatherDefaultIntervalMinutes, []() { DoFetch(nullptr); }});
 }
 
 bool weather_api_fetch_now() {
