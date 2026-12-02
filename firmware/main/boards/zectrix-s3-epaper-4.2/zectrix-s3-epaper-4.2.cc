@@ -108,9 +108,9 @@ public:
         }
 
         WifiManagerConfig config;
-        config.ssid_prefix = "ZecTrix";
+        config.ssid_prefix = "Slowglass";
         config.ap_password = "";  // Open AP — no password needed for easy config
-        config.language = "zh-CN";
+        config.language = "en-US";
         if (!WifiManager::GetInstance().Initialize(config)) {
             ESP_LOGE(kTag, "WiFi manager init failed");
             if (network_event_callback_) {

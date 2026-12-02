@@ -12,6 +12,8 @@
 #include <esp_log.h>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
 
 extern const lv_font_t SourceHanSansSC_Regular_slim;
 extern const lv_font_t SourceHanSansSC_Medium_slim;
@@ -35,6 +37,30 @@ bool LooksLikeIpv4(const std::string& value) {
         }
     }
     return dots == 3 && digits >= 4;
+}
+
+// Greedy word wrap on spaces. A single word wider than max_w stays on its own
+// row (nothing sensible to break on).
+std::vector<std::string> WrapToWidth(const std::string& text, const lv_font_t* font, int max_w) {
+    std::vector<std::string> rows;
+    std::string row;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find(' ', pos);
+        if (end == std::string::npos) end = text.size();
+        const std::string word = text.substr(pos, end - pos);
+        pos = end + 1;
+        if (word.empty()) continue;
+        const std::string candidate = row.empty() ? word : row + " " + word;
+        if (!row.empty() && MeasureTextWidth(candidate.c_str(), font) > max_w) {
+            rows.push_back(row);
+            row = word;
+        } else {
+            row = candidate;
+        }
+    }
+    if (!row.empty()) rows.push_back(row);
+    return rows;
 }
 }  // namespace
 
@@ -141,30 +167,35 @@ void ApTransferRenderer::RenderInstructions(uint8_t* fb, int width, int height) 
     const char* lines[] = {
         ssid_line.c_str(),
         pwd_line.c_str(),
-        "",
         "Open in browser",
         url.c_str(),
         state_hint.c_str(),
     };
 
+    // Lines wider than the text column wrap onto extra rows (no spacer row, so
+    // a two-row hint still clears the bottom divider).
+    const int bottom_y = height - 30;
+    const int text_x = left_margin + 75;
+    const int max_w = width - text_x - 10;
+    const int max_row_y = bottom_y - 10 - line_spacing / 2;
     for (const auto* line : lines) {
-        if (line[0] != '\0') {
-            // Highlight URL
-            bool is_url = (strncmp(line, "http://", 7) == 0);
-            // Large font for the URL unless it would run off the panel
-            const lv_font_t* use_font =
-                is_url && MeasureTextWidth(line, title_font_) <= width - left_margin - 75 - 10
-                    ? title_font_ : font_;
-            
-            DrawText(fb, width, left_margin + 75,
-                     InkCenteredTextTopY(use_font, line, y, 0),
-                     line, use_font, is_url ? accent : text);
+        if (line[0] == '\0') continue;
+        // Highlight URL
+        bool is_url = (strncmp(line, "http://", 7) == 0);
+        // Large font for the URL unless it would run off the panel
+        const lv_font_t* use_font =
+            is_url && MeasureTextWidth(line, title_font_) <= max_w ? title_font_ : font_;
+
+        for (const std::string& row : WrapToWidth(line, use_font, max_w)) {
+            if (y > max_row_y) break;
+            DrawText(fb, width, text_x,
+                     InkCenteredTextTopY(use_font, row.c_str(), y, 0),
+                     row.c_str(), use_font, is_url ? accent : text);
+            y += line_spacing;
         }
-        y += line_spacing;
     }
 
     // Bottom hint
-    const int bottom_y = height - 30;
     DrawHLine(fb, width, bottom_y - 10, 20, width - 20, border);
     const char* exit_hint = exit_hint_text_.empty() ? "Hold BOOT to exit" : exit_hint_text_.c_str();
     DrawText(fb, width, 20,

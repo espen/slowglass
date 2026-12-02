@@ -848,7 +848,7 @@ void Application::UpdateStatusBarForUi() {
         const bool wifi_connected = wifi_connected_.load(std::memory_order_acquire);
         const bool http_server_running = rawdraw_ui_manager_->IsHttpServerRunning();
         ui::RawDrawStatusBarData data = rawdraw_ui_manager_->GetStatusBarData();
-        data.page_title = ui::RawDrawUiManager::GetPageTitle(rawdraw_ui_manager_->GetCurrentPage());
+        data.page_title = rawdraw_ui_manager_->StatusTitleFor(rawdraw_ui_manager_->GetCurrentPage());
         data.wifi_connected = wifi_connected;
         data.server_connected = http_server_running;
         data.battery_level = battery_level;

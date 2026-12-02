@@ -35,7 +35,7 @@ Notes:
 ## First-time setup (WiFi)
 
 1. On first boot (or when no WiFi network is saved), the device opens an
-   **open hotspot named `ZecTrix-XXXX`** and shows a "WiFi Setup" screen.
+   **open hotspot named `Slowglass-XXXX`** and shows a "WiFi Setup" screen.
 2. Join that hotspot from your phone or laptop. A setup page should open
    automatically (captive portal); if not, browse to `http://192.168.4.1`.
 3. Pick your WiFi network, enter the password, and submit. The device

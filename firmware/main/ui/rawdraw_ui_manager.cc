@@ -214,6 +214,13 @@ const char* RawDrawUiManager::GetPageTitle(RawDrawPageId page) {
     }
 }
 
+std::string RawDrawUiManager::StatusTitleFor(RawDrawPageId page) const {
+    if (page == RawDrawPageId::APTransfer && ap_transfer_renderer_) {
+        return ap_transfer_renderer_->title();
+    }
+    return GetPageTitle(page);
+}
+
 // ============================================================
 // Construction / Destruction
 // ============================================================
@@ -477,7 +484,7 @@ void RawDrawUiManager::SwitchPage(RawDrawPageId page) {
     // Update status bar title
     {
         std::lock_guard<std::mutex> lock(ui_state_mutex_);
-        status_bar_data_.page_title = GetPageTitle(page);
+        status_bar_data_.page_title = StatusTitleFor(page);
     }
     // Full clear + re-render of the entire framebuffer
     auto* fb = lcd_ ? lcd_->GetFramebuffer() : nullptr;
@@ -521,7 +528,7 @@ void RawDrawUiManager::SetCurrentPageWithoutRender(RawDrawPageId page) {
     // Update status bar title
     {
         std::lock_guard<std::mutex> lock(ui_state_mutex_);
-        status_bar_data_.page_title = GetPageTitle(page);
+        status_bar_data_.page_title = StatusTitleFor(page);
     }
 }
 
@@ -668,7 +675,7 @@ void RawDrawUiManager::ShowWifiConfigPage(const std::string& ssid,
                                           const std::string& url) {
     if (ap_transfer_renderer_) {
         ap_transfer_renderer_->SetInstructionContent("WiFi Setup",
-                                                     ssid.empty() ? "ZecTrix" : ssid,
+                                                     ssid.empty() ? "Slowglass" : ssid,
                                                      password,
                                                      url.empty() ? "http://192.168.4.1" : url,
                                                      "Join hotspot, open page to set up WiFi",

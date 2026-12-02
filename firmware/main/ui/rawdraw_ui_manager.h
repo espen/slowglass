@@ -336,6 +336,10 @@ public:
      * @brief Get page title for a given RawDrawPageId
      */
     static const char* GetPageTitle(RawDrawPageId page);
+    /** Status bar headline for a page. Like GetPageTitle, except pages that
+     *  are reused for several purposes (AP transfer / WiFi setup) report the
+     *  title they are currently showing. */
+    std::string StatusTitleFor(RawDrawPageId page) const;
 
     // ============================================================
     // Clock and voice wakeup integration

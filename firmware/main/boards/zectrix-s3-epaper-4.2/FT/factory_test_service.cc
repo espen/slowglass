@@ -174,8 +174,8 @@ bool WaitForButtons(uint32_t wanted_bits, TickType_t timeout_ticks, uint32_t* ou
 
 bool EnsureWifiReadyForScan() {
     WifiManagerConfig config;
-    config.ssid_prefix = "ZecTrix";
-    config.language = "zh-CN";
+    config.ssid_prefix = "Slowglass";
+    config.language = "en-US";
     if (!WifiManager::GetInstance().Initialize(config)) {
         ESP_LOGE(TAG, "factory_test type=rf state=init result=FAIL reason=wifi_init");
         return false;

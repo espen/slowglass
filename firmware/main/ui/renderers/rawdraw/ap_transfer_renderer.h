@@ -59,6 +59,9 @@ public:
     // Exit callback
     void SetExitCallback(std::function<void()> callback);
 
+    /** Headline currently shown on the page ("WiFi Setup" / "Image Transfer"). */
+    const std::string& title() const { return title_text_; }
+
 private:
     void RenderInstructions(uint8_t* fb, int width, int height);
     void RenderStatus(uint8_t* fb, int width, int height);
